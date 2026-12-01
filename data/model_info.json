@@ -1,0 +1,54 @@
+{
+  "final_features": [
+    "Lag_1",
+    "Roll_mean_4",
+    "Lag_52",
+    "Roll_mean_12",
+    "Lag_4",
+    "Lag_2",
+    "Lag_8",
+    "Roll_std_4",
+    "Roll_std_12",
+    "Roll_mean_26",
+    "Roll_std_26",
+    "IsHoliday",
+    "Pre_holiday_1",
+    "Year_idx",
+    "Month",
+    "Week",
+    "Sin_week",
+    "Temperature",
+    "Fuel_Price"
+  ],
+  "lstm_features": [
+    "Lag_1",
+    "Roll_mean_4",
+    "Roll_mean_12",
+    "IsHoliday",
+    "Roll_mean_26",
+    "Lag_4",
+    "Type_B",
+    "Pre_holiday_1",
+    "Unemployment",
+    "Lag_2",
+    "Size_norm",
+    "Week",
+    "Month",
+    "Temperature",
+    "Post_holiday",
+    "CPI",
+    "Lag_8",
+    "Year_idx"
+  ],
+  "xyz_thresholds": {
+    "Q_LOW": 0.22858628179871052,
+    "Q_HIGH": 0.4443194089114592
+  },
+  "test_start": "2011-11-01",
+  "lstm_trained_epochs": 20,
+  "quantile_crossing_kept": {
+    "HW": 0,
+    "LGBM": 1011,
+    "LSTM": 0
+  }
+}
