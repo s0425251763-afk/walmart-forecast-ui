@@ -45,20 +45,55 @@ group = series['XYZ'].iloc[0] if len(series) else '-'
 st.title('Walmart 需求預測系統')
 st.caption(f'Store {store} · Dept {dept} · {group} 類需求 · 模型：{model}')
 
+def calc_metrics(y, p10, p50, p90, alpha=0.20):
+    """與步驟 9 相同的公式：
+    MAPE 排除實際週銷售 < $100 的週；MIS80 = 平均[(U−L) + 10×max(L−y,0) + 10×max(y−U,0)]"""
+    ok = p10.notna() & p50.notna() & p90.notna()
+    y, p10, p50, p90 = y[ok], p10[ok], p50[ok], p90[ok]
+    if len(y) == 0:
+        return dict(N=0, MAE=float('nan'), RMSE=float('nan'), MAPE=float('nan'),
+                    MIS80=float('nan'), Coverage=float('nan'), Width=float('nan'))
+    err = y - p50
+    m = y >= 100
+    width = p90 - p10
+    score = width + (2 / alpha) * (p10 - y).clip(lower=0) + (2 / alpha) * (y - p90).clip(lower=0)
+    return dict(
+        N=int(len(y)),
+        MAE=err.abs().mean(),
+        RMSE=(err ** 2).mean() ** 0.5,
+        MAPE=(err[m] / y[m]).abs().mean() if m.any() else float('nan'),
+        MIS80=score.mean(),
+        Coverage=((y >= p10) & (y <= p90)).mean(),
+        Width=width.mean(),
+    )
+
+
+def fmt_money(v):
+    return '—' if pd.isna(v) else f'${v:,.0f}'
+
+
+def fmt_pct(v):
+    return '—' if pd.isna(v) else f'{v:.1%}'
+
+
 y = series['Weekly_Sales']
 p10, p50, p90 = (series[f'P{q}_{sfx}'] for q in (10, 50, 90))
-# LSTM 可能有部分週沒有預測（步驟 10 保留為空值），KPI 只算有預測的週
-ok = p10.notna() & p50.notna() & p90.notna()
-if not ok.all():
-    st.warning(f'此序列有 {int((~ok).sum())} 週沒有 {model} 預測，KPI 只計算有預測的週。')
-covered = ((y[ok] >= p10[ok]) & (y[ok] <= p90[ok])).mean() if ok.any() else float('nan')
-rmse = (((y[ok] - p50[ok]) ** 2).mean()) ** 0.5 if ok.any() else float('nan')
+k = calc_metrics(y, p10, p50, p90)
+if k['N'] < len(series):
+    st.warning(f'此序列有 {len(series) - k["N"]} 週沒有 {model} 預測，指標只計算有預測的週。')
 
 c1, c2, c3, c4 = st.columns(4)
-c1.metric('測試週數', f'{int(ok.sum())}')
-c2.metric('平均實際週銷售', f'${y.mean():,.0f}')
-c3.metric('P50 RMSE', f'${rmse:,.0f}')
-c4.metric('P10–P90 覆蓋率', f'{covered:.0%}', help='理想值約 80%')
+c1.metric('測試週數', f"{k['N']}")
+c2.metric('平均實際週銷售', fmt_money(y.mean()))
+c3.metric('P10–P90 覆蓋率', fmt_pct(k['Coverage']), help='理想值約 80%')
+c4.metric('平均區間寬度', fmt_money(k['Width']), help='P90 − P10 的平均；越窄代表預測越有把握')
+
+c5, c6, c7, c8 = st.columns(4)
+c5.metric('P50 MAE', fmt_money(k['MAE']), help='平均絕對誤差，越低越好')
+c6.metric('P50 RMSE', fmt_money(k['RMSE']), help='均方根誤差，對大誤差較敏感，越低越好')
+c7.metric('P50 MAPE', fmt_pct(k['MAPE']), help='平均絕對百分比誤差；與步驟 9 相同，排除實際週銷售 < $100 的週')
+c8.metric('MIS80', fmt_money(k['MIS80']),
+          help='80% 區間平均區間分數 = 區間寬度 + 落在區間外的懲罰（×10），越低越好')
 
 # ── 主圖：實際值 vs 預測區間 ────────────────────────
 fig = go.Figure()
@@ -79,8 +114,31 @@ fig.update_layout(height=460, hovermode='x unified', yaxis_title='週銷售額�
                   legend=dict(orientation='h', y=1.08))
 st.plotly_chart(fig, use_container_width=True)
 
+# ── 此序列三模型指標比較 ────────────────────────────
+st.subheader(f'此序列三模型比較（Store {store} · Dept {dept}）')
+rows = []
+for name, s in MODELS.items():
+    r = calc_metrics(y, series[f'P10_{s}'], series[f'P50_{s}'], series[f'P90_{s}'])
+    rows.append({'模型': name, '週數': r['N'], 'MAE': r['MAE'], 'RMSE': r['RMSE'],
+                 'MAPE': r['MAPE'], 'MIS80': r['MIS80'],
+                 '覆蓋率': r['Coverage'], '平均區間寬度': r['Width']})
+cmp = pd.DataFrame(rows)
+best = {c: cmp.loc[cmp[c].idxmin(), '模型'] for c in ['MAE', 'RMSE', 'MAPE', 'MIS80']
+        if cmp[c].notna().any()}
+show = cmp.copy()
+for c in ['MAE', 'RMSE', 'MIS80', '平均區間寬度']:
+    show[c] = cmp[c].map(fmt_money)
+for c in ['MAPE', '覆蓋率']:
+    show[c] = cmp[c].map(fmt_pct)
+for c, m in best.items():                      # 每個指標最低的模型加上 🏆
+    i = cmp.index[cmp['模型'] == m][0]
+    show.loc[i, c] = f'🏆 {show.loc[i, c]}'
+st.dataframe(show, use_container_width=True, hide_index=True)
+st.caption('🏆 = 該指標在此序列表現最佳（MAE、RMSE、MAPE、MIS80 皆為越低越好）；'
+           '覆蓋率以接近 80% 為佳，需搭配區間寬度判讀。')
+
 # ── 分頁：明細 / 模型比較 ───────────────────────────
-tab1, tab2 = st.tabs(['📋 逐週預測明細', '📊 三模型評估'])
+tab1, tab2 = st.tabs(['📋 逐週預測明細', '📊 三模型評估（全體，步驟 9）'])
 with tab1:
     table = series[['Date', 'Weekly_Sales', f'P10_{sfx}', f'P50_{sfx}', f'P90_{sfx}']].copy()
     table['Date'] = table['Date'].dt.date
